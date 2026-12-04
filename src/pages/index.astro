@@ -22,6 +22,10 @@
       </header>
 
       <section id="home-screen">
+        <div class="home-actions">
+          <button id="graphs-open" class="button graphs-button" type="button">📈 Graphen aller Pflanzen</button>
+        </div>
+
         <div class="intro">
           <div>
             <p class="eyebrow">DEINE PFLANZEN</p>
@@ -36,6 +40,25 @@
 
         <p id="home-message" class="message">Pflanzen werden geladen …</p>
         <div id="plant-list" class="plant-list"></div>
+      </section>
+
+      <section id="graphs-screen" hidden>
+        <div class="detail-actions">
+          <button id="graphs-back" class="back-button" type="button">← Zurück zu allen Pflanzen</button>
+          <label class="range-label">Zeitraum
+            <select id="graph-range">
+              <option value="24">Letzte 24 Stunden</option>
+              <option value="168">Letzte 7 Tage</option>
+              <option value="720">Letzte 30 Tage</option>
+            </select>
+          </label>
+        </div>
+
+        <p class="eyebrow">VERLAUF</p>
+        <h2>Graphen aller Pflanzen</h2>
+        <p id="graph-message" class="message"></p>
+        <div id="graph-legend" class="graph-legend"></div>
+        <div id="graph-grid" class="graph-grid"></div>
       </section>
 
       <section id="detail-screen" hidden>
@@ -59,15 +82,7 @@
               <span>Health score</span>
               <strong id="health-score-value">— / 100</strong>
             </div>
-            <div
-              id="health-score-track"
-              class="health-score-track"
-              role="progressbar"
-              aria-label="Health score"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-            >
+            <div id="health-score-track" class="health-score-track" role="progressbar" aria-label="Health score" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <div id="health-score-fill"></div>
             </div>
             <p id="health-score-note" class="score-note"></p>
@@ -94,13 +109,7 @@
           </div>
 
           <label for="new-name">Name des Topfs</label>
-          <input
-            id="new-name"
-            name="name"
-            placeholder="z. B. Demo-Topf 2"
-            required
-            maxlength="60"
-          />
+          <input id="new-name" name="name" placeholder="z. B. Demo-Topf 2" required maxlength="60" />
 
           <label for="new-plant">Pflanzenart</label>
           <select id="new-plant" name="species_id" required>
@@ -109,13 +118,7 @@
 
           <label for="new-device">Geräte-ID</label>
           <div class="device-row">
-            <input
-              id="new-device"
-              name="device"
-              placeholder="QR-Code scannen oder ID eingeben"
-              required
-              maxlength="200"
-            />
+            <input id="new-device" name="device" placeholder="QR-Code scannen oder ID eingeben" required maxlength="200" />
             <button id="scan-button" class="button secondary" type="button">QR-Code scannen</button>
           </div>
 
@@ -134,33 +137,20 @@
               <p class="eyebrow">ENDGÜLTIGE AKTION</p>
               <h2>Diesen Topf löschen?</h2>
             </div>
-            <button
-              id="delete-cancel-top"
-              class="close-button"
-              type="button"
-              aria-label="Schließen"
-            >×</button>
+            <button id="delete-cancel-top" class="close-button" type="button" aria-label="Schließen">×</button>
           </div>
 
           <p id="delete-pot-label" class="muted"></p>
           <p class="delete-instruction">Zur Bestätigung bitte <strong>DELETE</strong> eingeben.</p>
 
           <label for="delete-confirmation">Bestätigung</label>
-          <input
-            id="delete-confirmation"
-            name="confirmation"
-            autocomplete="off"
-            placeholder="DELETE eingeben"
-            required
-          />
+          <input id="delete-confirmation" name="confirmation" autocomplete="off" placeholder="DELETE eingeben" required />
 
           <p id="delete-message" class="form-message" aria-live="polite"></p>
 
           <div class="delete-actions">
             <button id="delete-cancel" class="button secondary" type="button">Abbrechen</button>
-            <button id="delete-confirm" class="delete-button" type="submit" disabled>
-              Topf löschen
-            </button>
+            <button id="delete-confirm" class="delete-button" type="submit" disabled>Topf löschen</button>
           </div>
         </form>
       </dialog>
@@ -176,7 +166,24 @@
       const SPECIES_TABLE = "plant_species";
       const POT_TABLE = "pots";
 
+      // ANPASSEN: Tabelle mit dem Messverlauf (Annahme!)
+      const HISTORY_TABLE = "measurements";
+      const HISTORY_DEVICE_COLUMN = "device_id";
+      const HISTORY_TIME_COLUMN = "created_at";
+      const HISTORY_METRICS = [
+        { key: "temperature",   title: "Temperatur",        unit: "°C", decimals: 1 },
+        { key: "humidity",      title: "Luftfeuchtigkeit",  unit: "%",  decimals: 0 },
+        { key: "light",         title: "Licht",             unit: "lx", decimals: 0 },
+        { key: "soil_moisture", title: "Bodenfeuchtigkeit", unit: "%",  decimals: 0 }
+      ];
+      const POT_COLORS = ["#2e7d32", "#1e88e5", "#e53935", "#fb8c00", "#8e24aa", "#00acc1", "#6d4c41", "#d81b60"];
+
       const $ = (selector) => document.querySelector(selector);
+      const on = (selector, event, handler) => {
+        const element = $(selector);
+        if (element) element.addEventListener(event, handler);
+        else console.warn("Element nicht gefunden:", selector);
+      };
 
       let plants = [];
       let species = [];
@@ -189,29 +196,44 @@
       const addDialog = $("#add-dialog");
       const deleteDialog = $("#delete-dialog");
 
+      function showScreen(name) {
+        $("#home-screen").hidden = name !== "home";
+        $("#detail-screen").hidden = name !== "detail";
+        $("#graphs-screen").hidden = name !== "graphs";
+      }
+
+      function currentScreen() {
+        if (!$("#detail-screen").hidden) return "detail";
+        if (!$("#graphs-screen").hidden) return "graphs";
+        return "home";
+      }
+
+      /* ---------- Jahreszeit ---------- */
+
+      function getSeasonInfo(date = new Date()) {
+        const parts = new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Europe/Berlin",
+          month: "2-digit",
+          day: "2-digit"
+        }).formatToParts(date);
+
+        const month = Number(parts.find((p) => p.type === "month").value);
+        const day = Number(parts.find((p) => p.type === "day").value);
+        const key = month * 100 + day;
+
+        if (key >= 320 && key < 621) return { name: "Frühling", winter: false };
+        if (key >= 621 && key < 922) return { name: "Sommer", winter: false };
+        if (key >= 922 && key < 1221) return { name: "Herbst", winter: false };
+        return { name: "Winter", winter: true };
+      }
+
       function updateDate() {
         const now = new Date();
-
         $("#today").textContent = now.toLocaleDateString("de-DE", {
-          weekday: "long",
-          year: "numeric",
-          month: "long",
-          day: "numeric"
+          weekday: "long", year: "numeric", month: "long", day: "numeric",
+          timeZone: "Europe/Berlin"
         });
-
-        const month = Number(
-          new Intl.DateTimeFormat("en", {
-            month: "numeric",
-            timeZone: "Europe/Berlin"
-          }).format(now)
-        );
-
-        const season =
-          month >= 3 && month <= 5 ? "Frühling" :
-          month >= 6 && month <= 8 ? "Sommer" :
-          month >= 9 && month <= 11 ? "Herbst" : "Winter";
-
-        $("#season").textContent = `Jahreszeit: ${season}`;
+        $("#season").textContent = `Jahreszeit: ${getSeasonInfo(now).name}`;
       }
 
       function asNumber(value) {
@@ -221,14 +243,7 @@
       }
 
       function getSeasonRanges(plant) {
-        const month = Number(
-          new Intl.DateTimeFormat("en", {
-            month: "numeric",
-            timeZone: "Europe/Berlin"
-          }).format(new Date())
-        );
-        const winter = month >= 11 || month <= 3;
-
+        const winter = getSeasonInfo().winter;
         return {
           tempMin: winter ? (plant.temp_min_winter ?? plant.temp_min) : plant.temp_min,
           tempMax: winter ? (plant.temp_max_winter ?? plant.temp_max) : plant.temp_max,
@@ -237,32 +252,23 @@
         };
       }
 
+      /* ---------- Health score ---------- */
+
       function metricScore(value, low, high) {
         const v = asNumber(value);
         const min = asNumber(low);
         const max = asNumber(high);
-
-        if (v === null || min === null || max === null || max <= min) {
-          return null;
-        }
-
+        if (v === null || min === null || max === null || max <= min) return null;
         if (v >= min && v <= max) return 100;
-
-        const rangeWidth = max - min;
+        const width = max - min;
         const distance = v < min ? min - v : v - max;
-
-        return Math.max(0, Math.min(100, 100 * (1 - distance / (2 * rangeWidth))));
+        return Math.max(0, Math.min(100, 100 * (1 - distance / (2 * width))));
       }
 
       function isLightRelevantNow() {
         const hour = Number(
-          new Intl.DateTimeFormat("en", {
-            hour: "numeric",
-            hourCycle: "h23",
-            timeZone: "Europe/Berlin"
-          }).format(new Date())
+          new Intl.DateTimeFormat("en", { hour: "numeric", hourCycle: "h23", timeZone: "Europe/Berlin" }).format(new Date())
         );
-
         return hour >= 8 && hour <= 18;
       }
 
@@ -270,53 +276,25 @@
         const ranges = getSeasonRanges(plant);
         const scores = [];
 
-        const temperatureScore = metricScore(
-          plant.temperature,
-          ranges.tempMin,
-          ranges.tempMax
-        );
-
-        const humidityScore = metricScore(
-          plant.humidity,
-          plant.humidity_min,
-          plant.humidity_max
-        );
-
-        const soilScore = metricScore(
-          plant.soil_moisture,
-          ranges.soilMin,
-          ranges.soilMax
-        );
-
-        if (temperatureScore !== null) scores.push(temperatureScore);
-        if (humidityScore !== null) scores.push(humidityScore);
-        if (soilScore !== null) scores.push(soilScore);
+        const t = metricScore(plant.temperature, ranges.tempMin, ranges.tempMax);
+        const h = metricScore(plant.humidity, plant.humidity_min, plant.humidity_max);
+        const s = metricScore(plant.soil_moisture, ranges.soilMin, ranges.soilMax);
+        if (t !== null) scores.push(t);
+        if (h !== null) scores.push(h);
+        if (s !== null) scores.push(s);
 
         if (isLightRelevantNow()) {
-          const lightScore = metricScore(
-            plant.light,
-            plant.light_min,
-            plant.light_max
-          );
-
-          if (lightScore !== null) scores.push(lightScore);
+          const l = metricScore(plant.light, plant.light_min, plant.light_max);
+          if (l !== null) scores.push(l);
         }
 
-        if (scores.length === 0) {
-          return { score: null, count: 0 };
-        }
-
-        const average = scores.reduce((sum, score) => sum + score, 0) / scores.length;
-
-        return {
-          score: Math.round(average),
-          count: scores.length
-        };
+        if (!scores.length) return { score: null, count: 0 };
+        const average = scores.reduce((sum, x) => sum + x, 0) / scores.length;
+        return { score: Math.round(average), count: scores.length };
       }
 
       function getHealth(plant) {
         const score = plant?.health_score;
-
         if (!Number.isInteger(score)) return "nodata";
         if (score < 35) return "kritisch";
         if (score < 80) return "achtung";
@@ -325,7 +303,6 @@
 
       function setAlertBadge(element, label, critical) {
         element.replaceChildren();
-
         if (critical) {
           const siren = document.createElement("span");
           siren.className = "siren";
@@ -334,17 +311,17 @@
           siren.textContent = "🚨";
           element.append(siren, document.createTextNode(" "));
         }
-
         element.append(document.createTextNode(label));
       }
+
+      /* ---------- Startseite ---------- */
 
       function renderHome() {
         const list = $("#plant-list");
         list.replaceChildren();
 
         if (!plants.length) {
-          $("#home-message").textContent =
-            "Noch keine Pflanzentöpfe vorhanden. Füge deinen ersten Topf hinzu.";
+          $("#home-message").textContent = "Noch keine Pflanzentöpfe vorhanden. Füge deinen ersten Topf hinzu.";
           return;
         }
 
@@ -355,7 +332,6 @@
           const card = document.createElement("button");
           card.type = "button";
           card.className = "plant-tile";
-
           if (state === "kritisch") card.classList.add("critical");
 
           const icon = document.createElement("span");
@@ -383,19 +359,15 @@
 
           const badge = document.createElement("span");
           badge.className = `tile-status ${state}`;
-
           const statusLabel =
             state === "kritisch" ? "Kritisch" :
             state === "achtung" ? "Prüfen" :
             state === "nodata" ? "Keine Daten" : "Alles gut";
-
           setAlertBadge(badge, statusLabel, state === "kritisch");
 
           const score = document.createElement("span");
           score.className = "tile-score";
-          score.textContent = Number.isInteger(plant.health_score)
-            ? `${plant.health_score} / 100`
-            : "— / 100";
+          score.textContent = Number.isInteger(plant.health_score) ? `${plant.health_score} / 100` : "— / 100";
 
           const arrow = document.createElement("span");
           arrow.className = "tile-arrow";
@@ -408,17 +380,16 @@
         });
       }
 
+      /* ---------- Arten ---------- */
+
       function populateSpeciesDropdown() {
         const select = $("#new-plant");
         const currentValue = select.value;
-
         select.replaceChildren();
 
         const placeholder = document.createElement("option");
         placeholder.value = "";
-        placeholder.textContent = species.length
-          ? "Pflanzenart auswählen"
-          : "Keine Pflanzenarten gefunden";
+        placeholder.textContent = species.length ? "Pflanzenart auswählen" : "Keine Pflanzenarten gefunden";
         select.append(placeholder);
 
         for (const item of species) {
@@ -428,9 +399,7 @@
           select.append(option);
         }
 
-        if (species.some((item) => String(item.id) === currentValue)) {
-          select.value = currentValue;
-        }
+        if (species.some((item) => String(item.id) === currentValue)) select.value = currentValue;
       }
 
       async function loadSpecies() {
@@ -442,26 +411,20 @@
             `${SUPABASE_URL}/rest/v1/${SPECIES_TABLE}?select=id,name_de,name_lat&order=name_de.asc`,
             { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } }
           );
-
-          if (!response.ok) {
-            throw new Error(`${response.status}: ${await response.text()}`);
-          }
+          if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
 
           species = await response.json();
           populateSpeciesDropdown();
-
-          if (!species.length) {
-            $("#form-message").textContent = "In plant_species wurden keine Arten gefunden.";
-          }
+          if (!species.length) $("#form-message").textContent = "In plant_species wurden keine Arten gefunden.";
         } catch (error) {
           console.error(error);
           species = [];
-          select.innerHTML =
-            '<option value="">Pflanzenarten konnten nicht geladen werden</option>';
-          $("#form-message").textContent =
-            `Pflanzenarten konnten nicht geladen werden: ${error.message}`;
+          select.innerHTML = '<option value="">Pflanzenarten konnten nicht geladen werden</option>';
+          $("#form-message").textContent = `Pflanzenarten konnten nicht geladen werden: ${error.message}`;
         }
       }
+
+      /* ---------- Detailseite ---------- */
 
       function renderHealthScore(plant) {
         const score = plant?.health_score;
@@ -483,14 +446,11 @@
         track.setAttribute("aria-valuenow", String(score));
 
         const statusNote =
-          score < 35
-            ? "Kritischer Wert."
-            : score < 80
-              ? "Einige Messwerte liegen außerhalb des Zielbereichs."
-              : "Die Messwerte liegen überwiegend im passenden Bereich.";
+          score < 35 ? "Kritischer Wert." :
+          score < 80 ? "Einige Messwerte liegen außerhalb des Zielbereichs." :
+          "Die Messwerte liegen überwiegend im passenden Bereich.";
 
-        note.textContent =
-          `${statusNote} Berechnet aus ${plant.health_readings_count ?? 0} Messwerten.`;
+        note.textContent = `${statusNote} Berechnet aus ${plant.health_readings_count ?? 0} Messwerten.`;
       }
 
       function addReading(label, rawValue, unit, rawLow, rawHigh, decimals = 0) {
@@ -518,52 +478,37 @@
         gauge.className = "gauge";
         gauge.setAttribute("role", "img");
 
-        const target = document.createElement("div");
-        target.className = "target";
-
-        const marker = document.createElement("div");
-        marker.className = "marker";
-
         const legend = document.createElement("div");
         legend.className = "gauge-legend";
 
         if (low !== null && high !== null && high > low) {
           const span = high - low;
-          const axisMin = Math.max(0, low - span * 0.5);
+          const axisMin = low - span * 0.5;
           const axisMax = high + span * 0.5;
           const axisSpan = axisMax - axisMin;
 
+          const target = document.createElement("div");
+          target.className = "target";
           target.style.left = `${((low - axisMin) / axisSpan) * 100}%`;
           target.style.width = `${((high - low) / axisSpan) * 100}%`;
           gauge.append(target);
 
           if (value !== null) {
-            const position = Math.max(
-              0,
-              Math.min(100, ((value - axisMin) / axisSpan) * 100)
-            );
-
+            const marker = document.createElement("div");
+            marker.className = "marker";
+            const position = Math.max(0, Math.min(100, ((value - axisMin) / axisSpan) * 100));
             marker.style.left = `${position}%`;
             gauge.append(marker);
-            gauge.setAttribute(
-              "aria-label",
-              `${label}: ${value} ${unit}; Zielbereich ${low} bis ${high} ${unit}`
-            );
-
+            gauge.setAttribute("aria-label", `${label}: ${value} ${unit}; Zielbereich ${low} bis ${high} ${unit}`);
             if (value < low || value > high) card.classList.add("out-of-range");
           } else {
-            gauge.setAttribute(
-              "aria-label",
-              `${label}: kein Messwert; Zielbereich ${low} bis ${high} ${unit}`
-            );
+            gauge.setAttribute("aria-label", `${label}: kein Messwert; Zielbereich ${low} bis ${high} ${unit}`);
           }
 
           const targetLabel = document.createElement("span");
           targetLabel.textContent = `Ziel: ${low}–${high} ${unit}`;
-
           const valueLabel = document.createElement("span");
           valueLabel.textContent = value === null ? "Messwert: —" : "◆ Messwert";
-
           legend.append(targetLabel, valueLabel);
         } else {
           gauge.setAttribute("aria-label", `${label}: Zielbereich nicht verfügbar`);
@@ -580,82 +525,43 @@
 
         const state = getHealth(selectedPlant);
 
-        $("#home-screen").hidden = true;
-        $("#detail-screen").hidden = false;
-        $("#plant-name").textContent =
-          selectedPlant.pflanze || selectedPlant.name || "Pflanze";
-        $("#pot-name").textContent =
-          selectedPlant.name ? `Topf: ${selectedPlant.name}` : "";
+        showScreen("detail");
+        $("#plant-name").textContent = selectedPlant.pflanze || selectedPlant.name || "Pflanze";
+        $("#pot-name").textContent = selectedPlant.name ? `Topf: ${selectedPlant.name}` : "";
 
         const badge = $("#plant-status");
         badge.className = `status ${state}`;
-
         const label =
           state === "kritisch" ? "KRITISCH" :
           state === "achtung" ? "PFLANZE PRÜFEN" :
           state === "nodata" ? "KEINE DATEN" : "ALLES GUT";
-
         setAlertBadge(badge, label, state === "kritisch");
         $("#detail-card").classList.toggle("critical", state === "kritisch");
 
         renderHealthScore(selectedPlant);
 
         const age = asNumber(selectedPlant.age_min);
-
         if (age === null || age < 0) {
           $("#last-measurement").textContent = "Letzte Messung: Zeit nicht verfügbar";
         } else {
           const measured = new Date(Date.now() - age * 60000);
           $("#last-measurement").textContent =
-            `Letzte Messung: ${measured.toLocaleString("de-DE", {
-              dateStyle: "medium",
-              timeStyle: "short"
-            })} (vor etwa ${age} Min.)`;
+            `Letzte Messung: ${measured.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })} (vor etwa ${age} Min.)`;
         }
 
         const ranges = getSeasonRanges(selectedPlant);
         $("#readings").replaceChildren();
 
-        addReading(
-          "Temperatur",
-          selectedPlant.temperature,
-          "°C",
-          ranges.tempMin,
-          ranges.tempMax,
-          1
-        );
-        addReading(
-          "Luftfeuchtigkeit",
-          selectedPlant.humidity,
-          "%",
-          selectedPlant.humidity_min,
-          selectedPlant.humidity_max
-        );
-        addReading(
-          "Licht",
-          selectedPlant.light,
-          "lx",
-          selectedPlant.light_min,
-          selectedPlant.light_max
-        );
-        addReading(
-          "Bodenfeuchtigkeit",
-          selectedPlant.soil_moisture,
-          "%",
-          ranges.soilMin,
-          ranges.soilMax
-        );
+        addReading("Temperatur", selectedPlant.temperature, "°C", ranges.tempMin, ranges.tempMax, 1);
+        addReading("Luftfeuchtigkeit", selectedPlant.humidity, "%", selectedPlant.humidity_min, selectedPlant.humidity_max);
+        addReading("Licht", selectedPlant.light, "lx", selectedPlant.light_min, selectedPlant.light_max);
+        addReading("Bodenfeuchtigkeit", selectedPlant.soil_moisture, "%", ranges.soilMin, ranges.soilMax);
 
         $("#detail-message").textContent =
-          age !== null && age > 180
-            ? `Achtung: Die letzte Messung ist bereits etwa ${age} Minuten alt.`
-            : "";
+          age !== null && age > 180 ? `Achtung: Die letzte Messung ist bereits etwa ${age} Minuten alt.` : "";
 
         $("#page-updated").textContent =
-          `Aktualisiert: ${new Date().toLocaleTimeString("de-DE", {
-            hour: "2-digit",
-            minute: "2-digit"
-          })}`;
+          `Aktualisiert: ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
       }
 
       async function loadPlants() {
@@ -666,71 +572,235 @@
             `${SUPABASE_URL}/rest/v1/${VIEW_NAME}?select=*&order=name.asc`,
             { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } }
           );
-
-          if (!response.ok) {
-            throw new Error(`${response.status}: ${await response.text()}`);
-          }
+          if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
 
           const rows = await response.json();
 
           plants = rows.map((plant) => {
             const health = calculatePlantHealth(plant);
-
-            return {
-              ...plant,
-              health_score: health.score,
-              health_readings_count: health.count
-            };
+            return { ...plant, health_score: health.score, health_readings_count: health.count };
           });
 
           renderHome();
 
-          if (selectedPlant && !$("#detail-screen").hidden) {
+          if (selectedPlant && currentScreen() === "detail") {
             const selectedId = selectedPlant.pot_id || selectedPlant.device_id;
-            const index = plants.findIndex(
-              (plant) => (plant.pot_id || plant.device_id) === selectedId
-            );
-
+            const index = plants.findIndex((p) => (p.pot_id || p.device_id) === selectedId);
             if (index >= 0) {
               showPlant(index);
             } else {
               selectedPlant = null;
-              $("#detail-screen").hidden = true;
-              $("#home-screen").hidden = false;
+              showScreen("home");
             }
           }
         } catch (error) {
           console.error(error);
-          $("#home-message").textContent =
-            `Pflanzen konnten nicht geladen werden: ${error.message}`;
+          $("#home-message").textContent = `Pflanzen konnten nicht geladen werden: ${error.message}`;
         }
       }
 
-      function stopScanner() {
-        scanActive = false;
+      /* ---------- Graphen ---------- */
 
-        if (scannerControls) {
-          scannerControls.stop();
-          scannerControls = null;
+      function svgEl(name, attrs = {}) {
+        const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+        for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
+        return element;
+      }
+
+      function potLabel(plant) {
+        return plant.name || plant.pflanze || plant.device_id;
+      }
+
+      function formatTick(timestamp, rangeHours) {
+        const date = new Date(timestamp);
+        return rangeHours <= 24
+          ? date.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" })
+          : date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", timeZone: "Europe/Berlin" });
+      }
+
+      function niceNumber(value, decimals) {
+        return Number(value).toFixed(decimals);
+      }
+
+      function buildChart(metric, series, tMin, tMax, rangeHours) {
+        const W = 700, H = 300;
+        const m = { left: 58, right: 16, top: 14, bottom: 38 };
+        const iw = W - m.left - m.right;
+        const ih = H - m.top - m.bottom;
+
+        const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart-svg", role: "img", "aria-label": `${metric.title} im Zeitverlauf` });
+
+        const allValues = series.flatMap((s) => s.points.map((p) => p.v));
+        if (!allValues.length) {
+          const text = svgEl("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "chart-empty" });
+          text.textContent = "Keine Daten im Zeitraum";
+          svg.append(text);
+          return svg;
         }
 
+        let yMin = Math.min(...allValues);
+        let yMax = Math.max(...allValues);
+        if (yMin === yMax) { yMin -= 1; yMax += 1; }
+        const pad = (yMax - yMin) * 0.08;
+        yMin -= pad; yMax += pad;
+
+        const x = (t) => m.left + ((t - tMin) / (tMax - tMin || 1)) * iw;
+        const y = (v) => m.top + (1 - (v - yMin) / (yMax - yMin)) * ih;
+
+        for (let i = 0; i <= 5; i++) {
+          const value = yMin + ((yMax - yMin) * i) / 5;
+          const py = y(value);
+          svg.append(svgEl("line", { x1: m.left, x2: W - m.right, y1: py, y2: py, class: "chart-grid" }));
+          const label = svgEl("text", { x: m.left - 8, y: py + 4, "text-anchor": "end", class: "chart-tick" });
+          label.textContent = niceNumber(value, metric.decimals);
+          svg.append(label);
+        }
+
+        for (let i = 0; i <= 4; i++) {
+          const t = tMin + ((tMax - tMin) * i) / 4;
+          const px = x(t);
+          svg.append(svgEl("line", { x1: px, x2: px, y1: m.top, y2: m.top + ih, class: "chart-grid" }));
+          const label = svgEl("text", { x: px, y: H - 14, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle", class: "chart-tick" });
+          label.textContent = formatTick(t, rangeHours);
+          svg.append(label);
+        }
+
+        svg.append(svgEl("line", { x1: m.left, x2: m.left, y1: m.top, y2: m.top + ih, class: "chart-axis" }));
+        svg.append(svgEl("line", { x1: m.left, x2: W - m.right, y1: m.top + ih, y2: m.top + ih, class: "chart-axis" }));
+
+        const unitLabel = svgEl("text", { x: 4, y: 12, class: "chart-unit" });
+        unitLabel.textContent = metric.unit;
+        svg.append(unitLabel);
+
+        for (const s of series) {
+          if (!s.points.length) continue;
+
+          const d = s.points.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+          svg.append(svgEl("path", { d, fill: "none", stroke: s.color, "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+
+          const showDots = s.points.length <= 60;
+          const last = s.points[s.points.length - 1];
+          const dots = showDots ? s.points : [last];
+
+          for (const p of dots) {
+            const circle = svgEl("circle", { cx: x(p.t).toFixed(1), cy: y(p.v).toFixed(1), r: showDots ? 3.5 : 4, fill: s.color, stroke: "#fff", "stroke-width": 1.5 });
+            const title = svgEl("title");
+            title.textContent = `${s.label}: ${niceNumber(p.v, metric.decimals)} ${metric.unit} (${new Date(p.t).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })})`;
+            circle.append(title);
+            svg.append(circle);
+          }
+        }
+
+        return svg;
+      }
+
+      async function loadGraphs() {
+        const message = $("#graph-message");
+        const grid = $("#graph-grid");
+        const legend = $("#graph-legend");
+        const rangeHours = Number($("#graph-range").value) || 24;
+
+        message.textContent = "Verlauf wird geladen …";
+        grid.replaceChildren();
+        legend.replaceChildren();
+
+        const known = plants.filter((p) => p.device_id);
+        if (!known.length) {
+          message.textContent = "Keine Pflanzentöpfe vorhanden.";
+          return;
+        }
+
+        const colorByDevice = new Map();
+        known.forEach((plant, index) => {
+          colorByDevice.set(String(plant.device_id), { color: POT_COLORS[index % POT_COLORS.length], label: potLabel(plant) });
+        });
+
+        for (const [, info] of colorByDevice) {
+          const item = document.createElement("span");
+          item.className = "legend-item";
+          const swatch = document.createElement("span");
+          swatch.className = "legend-swatch";
+          swatch.style.background = info.color;
+          item.append(swatch, document.createTextNode(info.label));
+          legend.append(item);
+        }
+
+        try {
+          const sinceMs = Date.now() - rangeHours * 3600 * 1000;
+          const since = encodeURIComponent(new Date(sinceMs).toISOString());
+          const url =
+            `${SUPABASE_URL}/rest/v1/${HISTORY_TABLE}?select=*` +
+            `&${HISTORY_TIME_COLUMN}=gte.${since}&order=${HISTORY_TIME_COLUMN}.asc&limit=5000`;
+
+          const response = await fetch(url, { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } });
+          if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
+
+          const rows = await response.json();
+
+          const seriesByMetric = new Map(HISTORY_METRICS.map((metric) => [metric.key, new Map()]));
+
+          for (const row of rows) {
+            const deviceId = String(row[HISTORY_DEVICE_COLUMN]);
+            if (!colorByDevice.has(deviceId)) continue;
+            const t = new Date(row[HISTORY_TIME_COLUMN]).getTime();
+            if (!Number.isFinite(t)) continue;
+
+            for (const metric of HISTORY_METRICS) {
+              const v = asNumber(row[metric.key]);
+              if (v === null) continue;
+              const byDevice = seriesByMetric.get(metric.key);
+              if (!byDevice.has(deviceId)) byDevice.set(deviceId, []);
+              byDevice.get(deviceId).push({ t, v });
+            }
+          }
+
+          const tMax = Date.now();
+          const tMin = sinceMs;
+
+          message.textContent = rows.length ? "" : "Im gewählten Zeitraum wurden keine Messwerte gefunden.";
+
+          for (const metric of HISTORY_METRICS) {
+            const byDevice = seriesByMetric.get(metric.key);
+            const series = [...colorByDevice.entries()].map(([deviceId, info]) => ({
+              label: info.label,
+              color: info.color,
+              points: byDevice.get(deviceId) || []
+            }));
+
+            const card = document.createElement("article");
+            card.className = "chart-card";
+            const heading = document.createElement("h3");
+            heading.textContent = `${metric.title} (${metric.unit})`;
+            card.append(heading, buildChart(metric, series, tMin, tMax, rangeHours));
+            grid.append(card);
+          }
+        } catch (error) {
+          console.error(error);
+          message.textContent =
+            `Verlauf konnte nicht geladen werden: ${error.message}. Prüfe Tabelle und Spaltennamen im Skript (HISTORY_*).`;
+        }
+      }
+
+      /* ---------- QR-Scanner ---------- */
+
+      function stopScanner() {
+        scanActive = false;
+        if (scannerControls) {
+          try { scannerControls.stop(); } catch (error) { console.warn(error); }
+          scannerControls = null;
+        }
         if (cameraStream) {
           cameraStream.getTracks().forEach((track) => track.stop());
           cameraStream = null;
         }
-
         $("#qr-video").hidden = true;
       }
 
       function deviceIdFromQr(rawValue) {
         const text = String(rawValue || "").trim();
-
         try {
           const url = new URL(text);
-          return url.searchParams.get("device_id") ||
-            url.searchParams.get("id") ||
-            url.searchParams.get("t") ||
-            text;
+          return url.searchParams.get("device_id") || url.searchParams.get("id") || url.searchParams.get("t") || text;
         } catch {
           return text;
         }
@@ -740,7 +810,6 @@
         if (!window.BarcodeDetector) return false;
 
         const detector = new BarcodeDetector({ formats: ["qr_code"] });
-
         cameraStream = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: { facingMode: { ideal: "environment" } }
@@ -753,22 +822,18 @@
 
         const scan = async () => {
           if (!scanActive) return;
-
           try {
             const codes = await detector.detect(video);
-
             if (codes.length) {
               scannedQrText = String(codes[0].rawValue || "").trim();
               $("#new-device").value = deviceIdFromQr(scannedQrText);
-              $("#form-message").textContent =
-                "QR-Code erkannt. Geräte-ID wurde eingetragen.";
+              $("#form-message").textContent = "QR-Code erkannt. Geräte-ID wurde eingetragen.";
               stopScanner();
               return;
             }
           } catch (error) {
             console.warn("QR-Erkennung:", error);
           }
-
           if (scanActive) requestAnimationFrame(scan);
         };
 
@@ -778,9 +843,7 @@
 
       async function startLibraryQrScanner(video) {
         const dynamicImport = new Function("url", "return import(url)");
-        const library = await dynamicImport(
-          "https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm"
-        );
+        const library = await dynamicImport("https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm");
 
         const Reader = library.BrowserMultiFormatReader;
         if (!Reader) throw new Error("QR-Scanner-Bibliothek konnte nicht geladen werden.");
@@ -789,45 +852,42 @@
         video.hidden = false;
         scanActive = true;
 
-        scannerControls = await reader.decodeFromVideoDevice(
-          undefined,
-          video,
-          (result, error) => {
-            if (result && scanActive) {
-              scannedQrText = String(result.getText() || "").trim();
-              $("#new-device").value = deviceIdFromQr(scannedQrText);
-              $("#form-message").textContent =
-                "QR-Code erkannt. Geräte-ID wurde eingetragen.";
-              stopScanner();
-            }
-
-            if (error && error.name !== "NotFoundException") {
-              console.debug("QR-Scan:", error);
-            }
+        scannerControls = await reader.decodeFromVideoDevice(undefined, video, (result, error) => {
+          if (result && scanActive) {
+            scannedQrText = String(result.getText() || "").trim();
+            $("#new-device").value = deviceIdFromQr(scannedQrText);
+            $("#form-message").textContent = "QR-Code erkannt. Geräte-ID wurde eingetragen.";
+            stopScanner();
           }
-        );
+          if (error && error.name !== "NotFoundException") console.debug("QR-Scan:", error);
+        });
 
         return true;
       }
 
-      $("#add-open").addEventListener("click", async () => {
-        $("#form-message").textContent =
-          "Scanne den QR-Code am Sensor oder gib die Geräte-ID ein.";
+      /* ---------- Buttons (vor dem Laden der Daten registriert) ---------- */
+
+      on("#add-open", "click", async () => {
+        $("#form-message").textContent = "Scanne den QR-Code am Sensor oder gib die Geräte-ID ein.";
         addDialog.showModal();
         await loadSpecies();
       });
 
-      $("#close-dialog").addEventListener("click", () => {
+      on("#close-dialog", "click", () => {
         stopScanner();
         addDialog.close();
       });
 
-      $("#back-button").addEventListener("click", () => {
-        $("#detail-screen").hidden = true;
-        $("#home-screen").hidden = false;
+      on("#graphs-open", "click", () => {
+        showScreen("graphs");
+        loadGraphs();
       });
 
-      $("#scan-button").addEventListener("click", async () => {
+      on("#graphs-back", "click", () => showScreen("home"));
+      on("#graph-range", "change", loadGraphs);
+      on("#back-button", "click", () => showScreen("home"));
+
+      on("#scan-button", "click", async () => {
         const video = $("#qr-video");
         const button = $("#scan-button");
 
@@ -841,14 +901,9 @@
         $("#form-message").textContent = "Kamera wird gestartet …";
 
         try {
-          const nativeScannerStarted = await startNativeQrScanner(video);
-
-          if (!nativeScannerStarted) {
-            await startLibraryQrScanner(video);
-          }
-
-          $("#form-message").textContent =
-            "Richte die Kamera auf den QR-Code am Sensor.";
+          const started = await startNativeQrScanner(video);
+          if (!started) await startLibraryQrScanner(video);
+          $("#form-message").textContent = "Richte die Kamera auf den QR-Code am Sensor.";
         } catch (error) {
           console.error(error);
           stopScanner();
@@ -859,11 +914,9 @@
         }
       });
 
-      $("#new-device").addEventListener("input", () => {
-        scannedQrText = "";
-      });
+      on("#new-device", "input", () => { scannedQrText = ""; });
 
-      $("#add-form").addEventListener("submit", async (event) => {
+      on("#add-form", "submit", async (event) => {
         event.preventDefault();
 
         const saveButton = $("#save-pot");
@@ -873,8 +926,7 @@
         const deviceId = $("#new-device").value.trim();
 
         if (!name || !speciesId || !deviceId) {
-          message.textContent =
-            "Bitte gib einen Topfnamen, eine Pflanzenart und eine Geräte-ID ein.";
+          message.textContent = "Bitte gib einen Topfnamen, eine Pflanzenart und eine Geräte-ID ein.";
           return;
         }
 
@@ -896,10 +948,7 @@
               qr_code: scannedQrText || deviceId
             })
           });
-
-          if (!response.ok) {
-            throw new Error(`${response.status}: ${await response.text()}`);
-          }
+          if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
 
           stopScanner();
           $("#add-form").reset();
@@ -907,9 +956,7 @@
           addDialog.close();
 
           await loadPlants();
-
-          $("#home-screen").hidden = false;
-          $("#detail-screen").hidden = true;
+          showScreen("home");
         } catch (error) {
           console.error(error);
           message.textContent = `Speichern fehlgeschlagen: ${error.message}`;
@@ -918,11 +965,9 @@
         }
       });
 
-      $("#delete-open").addEventListener("click", () => {
+      on("#delete-open", "click", () => {
         if (!selectedPlant) return;
-
-        const label =
-          selectedPlant.name || selectedPlant.pflanze || "Diesen Topf";
+        const label = selectedPlant.name || selectedPlant.pflanze || "Diesen Topf";
         $("#delete-pot-label").textContent = `Du bist dabei, „${label}“ zu löschen.`;
         $("#delete-confirmation").value = "";
         $("#delete-confirm").disabled = true;
@@ -930,27 +975,25 @@
         deleteDialog.showModal();
       });
 
-      $("#delete-cancel").addEventListener("click", () => deleteDialog.close());
-      $("#delete-cancel-top").addEventListener("click", () => deleteDialog.close());
+      on("#delete-cancel", "click", () => deleteDialog.close());
+      on("#delete-cancel-top", "click", () => deleteDialog.close());
 
-      $("#delete-confirmation").addEventListener("input", (event) => {
+      on("#delete-confirmation", "input", (event) => {
         $("#delete-confirm").disabled = event.target.value.trim() !== "DELETE";
       });
 
-      $("#delete-form").addEventListener("submit", async (event) => {
+      on("#delete-form", "submit", async (event) => {
         event.preventDefault();
 
         const message = $("#delete-message");
-        const confirmation = $("#delete-confirmation").value.trim();
         const confirmButton = $("#delete-confirm");
 
-        if (confirmation !== "DELETE") {
+        if ($("#delete-confirmation").value.trim() !== "DELETE") {
           message.textContent = "Gib DELETE genau so ein, um zu bestätigen.";
           return;
         }
 
         const potId = selectedPlant?.pot_id;
-
         if (!potId) {
           message.textContent = "Der Topf konnte nicht identifiziert werden (pot_id fehlt).";
           return;
@@ -962,23 +1005,13 @@
         try {
           const response = await fetch(
             `${SUPABASE_URL}/rest/v1/${POT_TABLE}?id=eq.${encodeURIComponent(potId)}`,
-            {
-              method: "DELETE",
-              headers: {
-                apikey: SUPABASE_PUBLISHABLE_KEY,
-                Prefer: "return=minimal"
-              }
-            }
+            { method: "DELETE", headers: { apikey: SUPABASE_PUBLISHABLE_KEY, Prefer: "return=minimal" } }
           );
-
-          if (!response.ok) {
-            throw new Error(`${response.status}: ${await response.text()}`);
-          }
+          if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
 
           deleteDialog.close();
           selectedPlant = null;
-          $("#detail-screen").hidden = true;
-          $("#home-screen").hidden = false;
+          showScreen("home");
           await loadPlants();
         } catch (error) {
           console.error(error);
@@ -988,6 +1021,7 @@
       });
 
       for (const dialog of [addDialog, deleteDialog]) {
+        if (!dialog) continue;
         dialog.addEventListener("click", (event) => {
           if (event.target === dialog) {
             stopScanner();
@@ -996,10 +1030,13 @@
         });
       }
 
-      $("#brand-logo").addEventListener("error", () => {
+      on("#brand-logo", "error", () => {
         console.error("Logo nicht gefunden. Prüfe, ob die Datei unter public/logo.png liegt.");
       });
 
+      /* ---------- Start ---------- */
+
+      updateDate();
       loadPlants();
       loadSpecies();
       setInterval(loadPlants, 60000);
@@ -1029,7 +1066,7 @@
         gap: 18px;
       }
 
-      .topbar { margin-bottom: 46px; }
+      .topbar { margin-bottom: 30px; }
       .brand { justify-content: flex-start; gap: 20px; }
 
       .brand-logo {
@@ -1040,7 +1077,7 @@
         border-radius: 20px;
       }
 
-      h1, h2, p { margin: 0; }
+      h1, h2, h3, p { margin: 0; }
       h1 { font-size: 30px; letter-spacing: -.6px; }
       .brand p, .muted { margin-top: 6px; color: #718074; }
       .intro { margin-bottom: 25px; }
@@ -1067,6 +1104,8 @@
 
       .button:hover { background: #2c5d3e; }
       .button:disabled { opacity: .6; cursor: wait; }
+      .home-actions { margin-bottom: 26px; }
+      .graphs-button { width: 100%; padding: 16px 18px; font-size: 17px; }
       .date-box { color: #54715c; line-height: 1.8; text-align: right; }
       .message { padding: 15px 0; color: #68796c; }
 
@@ -1109,11 +1148,7 @@
         box-shadow: 0 16px 35px #26462b17;
       }
 
-      .plant-tile:focus-visible {
-        outline: 3px solid #75a66e;
-        outline-offset: 3px;
-      }
-
+      .plant-tile:focus-visible { outline: 3px solid #75a66e; outline-offset: 3px; }
       .plant-tile.critical { animation: critical-blink 1s infinite; }
 
       .tile-icon {
@@ -1131,13 +1166,7 @@
       .tile-info strong { font-size: 19px; }
       .tile-info small, .tile-summary { color: #718074; overflow-wrap: anywhere; }
       .tile-summary { font-size: 12px; }
-
-      .tile-score {
-        color: #315f40;
-        font-size: 13px;
-        font-weight: 800;
-        white-space: nowrap;
-      }
+      .tile-score { color: #315f40; font-size: 13px; font-weight: 800; white-space: nowrap; }
 
       .tile-status, .status {
         padding: 9px 12px;
@@ -1149,28 +1178,12 @@
         white-space: nowrap;
       }
 
-      .tile-status.achtung, .status.achtung {
-        background: #fff2d9;
-        color: #8a5a00;
-      }
-
-      .tile-status.kritisch, .status.kritisch {
-        background: #c83131;
-        color: white;
-      }
-
-      .tile-status.nodata, .status.nodata {
-        background: #e9ece8;
-        color: #59645b;
-      }
-
+      .tile-status.achtung, .status.achtung { background: #fff2d9; color: #8a5a00; }
+      .tile-status.kritisch, .status.kritisch { background: #c83131; color: white; }
+      .tile-status.nodata, .status.nodata { background: #e9ece8; color: #59645b; }
       .tile-arrow { color: #78917b; font-size: 30px; line-height: 1; }
 
-      .siren {
-        display: inline-block;
-        transform-origin: center;
-        animation: siren-flash .65s steps(2, end) infinite;
-      }
+      .siren { display: inline-block; transform-origin: center; animation: siren-flash .65s steps(2, end) infinite; }
 
       @keyframes siren-flash {
         0%, 100% { opacity: 1; filter: drop-shadow(0 0 2px #e00000); }
@@ -1236,10 +1249,7 @@
         font-weight: 700;
       }
 
-      .health-score-heading strong {
-        color: #203629;
-        font-size: 25px;
-      }
+      .health-score-heading strong { color: #203629; font-size: 25px; }
 
       .health-score-track {
         height: 16px;
@@ -1257,11 +1267,7 @@
         transition: width .25s ease;
       }
 
-      .score-note {
-        margin-top: 9px;
-        color: #718074;
-        font-size: 13px;
-      }
+      .score-note { margin-top: 9px; color: #718074; font-size: 13px; }
 
       .readings {
         display: grid;
@@ -1277,25 +1283,16 @@
         background: #f8faf6;
       }
 
-      .reading.out-of-range {
-        border-color: #e5a4a4;
-        background: #fff8f7;
-      }
+      .reading.out-of-range { border-color: #e5a4a4; background: #fff8f7; }
 
-      .reading-top {
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 12px;
-      }
-
+      .reading-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
       .reading-label { color: #718074; font-weight: 650; }
       .reading-value { color: #203629; font-size: 25px; white-space: nowrap; }
 
       .gauge {
         position: relative;
         height: 15px;
-        margin: 25px 8px 13px;
+        margin: 25px 10px 13px;
         border-radius: 99px;
         background: linear-gradient(90deg, #f1d9d4, #f5edda 50%, #f1d9d4);
         box-shadow: inset 0 1px 3px #263b2c1c;
@@ -1340,12 +1337,49 @@
         color: #54715c;
       }
 
-      .small-note {
-        margin-top: 25px;
-        color: #829084;
-        font-size: 13px;
-        text-align: center;
+      .small-note { margin-top: 25px; color: #829084; font-size: 13px; text-align: center; }
+
+      /* Graphen */
+      .range-label { display: flex; align-items: center; gap: 10px; color: #54715c; font-weight: 700; }
+      .range-label select {
+        padding: 8px 10px;
+        border: 1px solid #ccd8ca;
+        border-radius: 10px;
+        background: white;
+        color: #203629;
       }
+
+      .graph-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 18px;
+        margin: 4px 0 18px;
+        padding: 14px 18px;
+        border: 1px solid #e2eadf;
+        border-radius: 16px;
+        background: white;
+      }
+
+      .legend-item { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
+      .legend-swatch { display: inline-block; width: 22px; height: 6px; border-radius: 3px; }
+
+      .graph-grid { display: grid; grid-template-columns: 1fr; gap: 18px; }
+
+      .chart-card {
+        padding: 20px;
+        border: 1px solid #e2eadf;
+        border-radius: 22px;
+        background: white;
+        box-shadow: 0 10px 28px #26462b0c;
+      }
+
+      .chart-card h3 { margin-bottom: 10px; font-size: 19px; }
+      .chart-svg { display: block; width: 100%; height: auto; }
+      .chart-grid { stroke: #e6ece3; stroke-width: 1; }
+      .chart-axis { stroke: #9aa99c; stroke-width: 1.5; }
+      .chart-tick { fill: #718074; font-size: 12px; }
+      .chart-unit { fill: #54715c; font-size: 12px; font-weight: 700; }
+      .chart-empty { fill: #829084; font-size: 15px; }
 
       dialog {
         width: min(560px, calc(100% - 28px));
@@ -1359,13 +1393,7 @@
       dialog::backdrop { background: #14201888; }
       .dialog-head { margin-bottom: 22px; }
 
-      .close-button {
-        border: 0;
-        background: transparent;
-        color: #617164;
-        font-size: 30px;
-        cursor: pointer;
-      }
+      .close-button { border: 0; background: transparent; color: #617164; font-size: 30px; cursor: pointer; }
 
       form > label { display: block; margin: 14px 0 7px; font-weight: 700; }
 
@@ -1378,10 +1406,7 @@
         color: #203629;
       }
 
-      form input:focus, form select:focus {
-        outline: 3px solid #9dcc914c;
-        border-color: #75a66e;
-      }
+      form input:focus, form select:focus { outline: 3px solid #9dcc914c; border-color: #75a66e; }
 
       .device-row input { min-width: 0; }
       .secondary { flex: 0 0 auto; background: #e5eee1; color: #315f40; box-shadow: none; }
