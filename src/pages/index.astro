@@ -166,10 +166,6 @@
       const SPECIES_TABLE = "plant_species";
       const POT_TABLE = "pots";
 
-      // ANPASSEN: Tabelle mit dem Messverlauf (Annahme!)
-      const HISTORY_TABLE = "measurements";
-      const HISTORY_DEVICE_COLUMN = "device_id";
-      const HISTORY_TIME_COLUMN = "created_at";
       const HISTORY_METRICS = [
         { key: "temperature",   title: "Temperatur",        unit: "°C", decimals: 1 },
         { key: "humidity",      title: "Luftfeuchtigkeit",  unit: "%",  decimals: 0 },
@@ -699,29 +695,31 @@
         const grid = $("#graph-grid");
         const legend = $("#graph-legend");
         const rangeHours = Number($("#graph-range").value) || 24;
+        const headers = { apikey: SUPABASE_PUBLISHABLE_KEY };
 
         message.textContent = "Verlauf wird geladen …";
         grid.replaceChildren();
         legend.replaceChildren();
 
-        const known = plants.filter((p) => p.device_id);
+        const known = plants.filter((p) => p.pot_id);
         if (!known.length) {
-          message.textContent = "Keine Pflanzentöpfe vorhanden.";
+          message.textContent = "Keine Pflanzentöpfe vorhanden (pot_id fehlt in der View v_base_station?).";
           return;
         }
 
-        const colorByDevice = new Map();
-        known.forEach((plant, index) => {
-          colorByDevice.set(String(plant.device_id), { color: POT_COLORS[index % POT_COLORS.length], label: potLabel(plant) });
-        });
+        const pots = known.map((plant, index) => ({
+          id: String(plant.pot_id),
+          color: POT_COLORS[index % POT_COLORS.length],
+          label: potLabel(plant)
+        }));
 
-        for (const [, info] of colorByDevice) {
+        for (const pot of pots) {
           const item = document.createElement("span");
           item.className = "legend-item";
           const swatch = document.createElement("span");
           swatch.className = "legend-swatch";
-          swatch.style.background = info.color;
-          item.append(swatch, document.createTextNode(info.label));
+          swatch.style.background = pot.color;
+          item.append(swatch, document.createTextNode(pot.label));
           legend.append(item);
         }
 
@@ -729,55 +727,43 @@
           const sinceMs = Date.now() - rangeHours * 3600 * 1000;
           const since = encodeURIComponent(new Date(sinceMs).toISOString());
           const url =
-            `${SUPABASE_URL}/rest/v1/${HISTORY_TABLE}?select=*` +
-            `&${HISTORY_TIME_COLUMN}=gte.${since}&order=${HISTORY_TIME_COLUMN}.asc&limit=5000`;
+            `${SUPABASE_URL}/rest/v1/measurements` +
+            `?select=pot_id,measured_at,temperature,humidity,light,soil_moisture` +
+            `&measured_at=gte.${since}&order=measured_at.asc&limit=5000`;
 
-          const response = await fetch(url, { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } });
+          const response = await fetch(url, { headers });
           if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`);
-
           const rows = await response.json();
-
-          const seriesByMetric = new Map(HISTORY_METRICS.map((metric) => [metric.key, new Map()]));
-
-          for (const row of rows) {
-            const deviceId = String(row[HISTORY_DEVICE_COLUMN]);
-            if (!colorByDevice.has(deviceId)) continue;
-            const t = new Date(row[HISTORY_TIME_COLUMN]).getTime();
-            if (!Number.isFinite(t)) continue;
-
-            for (const metric of HISTORY_METRICS) {
-              const v = asNumber(row[metric.key]);
-              if (v === null) continue;
-              const byDevice = seriesByMetric.get(metric.key);
-              if (!byDevice.has(deviceId)) byDevice.set(deviceId, []);
-              byDevice.get(deviceId).push({ t, v });
-            }
-          }
-
-          const tMax = Date.now();
-          const tMin = sinceMs;
 
           message.textContent = rows.length ? "" : "Im gewählten Zeitraum wurden keine Messwerte gefunden.";
 
-          for (const metric of HISTORY_METRICS) {
-            const byDevice = seriesByMetric.get(metric.key);
-            const series = [...colorByDevice.entries()].map(([deviceId, info]) => ({
-              label: info.label,
-              color: info.color,
-              points: byDevice.get(deviceId) || []
-            }));
+          const byMetric = new Map(HISTORY_METRICS.map((m) => [m.key, new Map()]));
+          for (const row of rows) {
+            const t = new Date(row.measured_at).getTime();
+            if (!Number.isFinite(t)) continue;
+            for (const metric of HISTORY_METRICS) {
+              const v = asNumber(row[metric.key]);
+              if (v === null) continue;
+              const map = byMetric.get(metric.key);
+              const id = String(row.pot_id);
+              if (!map.has(id)) map.set(id, []);
+              map.get(id).push({ t, v });
+            }
+          }
 
+          for (const metric of HISTORY_METRICS) {
+            const map = byMetric.get(metric.key);
+            const series = pots.map((p) => ({ label: p.label, color: p.color, points: map.get(p.id) || [] }));
             const card = document.createElement("article");
             card.className = "chart-card";
             const heading = document.createElement("h3");
             heading.textContent = `${metric.title} (${metric.unit})`;
-            card.append(heading, buildChart(metric, series, tMin, tMax, rangeHours));
+            card.append(heading, buildChart(metric, series, sinceMs, Date.now(), rangeHours));
             grid.append(card);
           }
         } catch (error) {
           console.error(error);
-          message.textContent =
-            `Verlauf konnte nicht geladen werden: ${error.message}. Prüfe Tabelle und Spaltennamen im Skript (HISTORY_*).`;
+          message.textContent = `Verlauf konnte nicht geladen werden: ${error.message}`;
         }
       }
 
@@ -1042,7 +1028,7 @@
       setInterval(loadPlants, 60000);
     </script>
 
-    <style>
+    <style is:global>
       * { box-sizing: border-box; }
 
       body {
