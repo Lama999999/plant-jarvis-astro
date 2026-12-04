@@ -1,5 +1,4 @@
----
----
+<!DOCTYPE html>
 <html lang="de">
   <head>
     <meta charset="utf-8" />
@@ -176,7 +175,6 @@
       const VIEW_NAME = "v_base_station";
       const SPECIES_TABLE = "plant_species";
       const POT_TABLE = "pots";
-      const HEALTH_SCORE_RPC = "get_plant_health_score";
 
       const $ = (selector) => document.querySelector(selector);
 
@@ -239,12 +237,89 @@
         };
       }
 
+      function metricScore(value, low, high) {
+        const v = asNumber(value);
+        const min = asNumber(low);
+        const max = asNumber(high);
+
+        if (v === null || min === null || max === null || max <= min) {
+          return null;
+        }
+
+        if (v >= min && v <= max) return 100;
+
+        const rangeWidth = max - min;
+        const distance = v < min ? min - v : v - max;
+
+        return Math.max(0, Math.min(100, 100 * (1 - distance / (2 * rangeWidth))));
+      }
+
+      function isLightRelevantNow() {
+        const hour = Number(
+          new Intl.DateTimeFormat("en", {
+            hour: "numeric",
+            hourCycle: "h23",
+            timeZone: "Europe/Berlin"
+          }).format(new Date())
+        );
+
+        return hour >= 8 && hour <= 18;
+      }
+
+      function calculatePlantHealth(plant) {
+        const ranges = getSeasonRanges(plant);
+        const scores = [];
+
+        const temperatureScore = metricScore(
+          plant.temperature,
+          ranges.tempMin,
+          ranges.tempMax
+        );
+
+        const humidityScore = metricScore(
+          plant.humidity,
+          plant.humidity_min,
+          plant.humidity_max
+        );
+
+        const soilScore = metricScore(
+          plant.soil_moisture,
+          ranges.soilMin,
+          ranges.soilMax
+        );
+
+        if (temperatureScore !== null) scores.push(temperatureScore);
+        if (humidityScore !== null) scores.push(humidityScore);
+        if (soilScore !== null) scores.push(soilScore);
+
+        if (isLightRelevantNow()) {
+          const lightScore = metricScore(
+            plant.light,
+            plant.light_min,
+            plant.light_max
+          );
+
+          if (lightScore !== null) scores.push(lightScore);
+        }
+
+        if (scores.length === 0) {
+          return { score: null, count: 0 };
+        }
+
+        const average = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+
+        return {
+          score: Math.round(average),
+          count: scores.length
+        };
+      }
+
       function getHealth(plant) {
         const score = plant?.health_score;
 
         if (!Number.isInteger(score)) return "nodata";
-        if (score === 0) return "kritisch";
-        if (score < 100) return "achtung";
+        if (score < 35) return "kritisch";
+        if (score < 80) return "achtung";
         return "gut";
       }
 
@@ -261,39 +336,6 @@
         }
 
         element.append(document.createTextNode(label));
-      }
-
-      async function fetchHealthScore(deviceId) {
-        if (!deviceId) return null;
-
-        try {
-          const response = await fetch(
-            `${SUPABASE_URL}/rest/v1/rpc/${HEALTH_SCORE_RPC}`,
-            {
-              method: "POST",
-              headers: {
-                apikey: SUPABASE_PUBLISHABLE_KEY,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({ p_device_id: deviceId })
-            }
-          );
-
-          if (!response.ok) {
-            throw new Error(`${response.status}: ${await response.text()}`);
-          }
-
-          const result = await response.json();
-          const rawScore = result?.[0]?.score;
-
-          if (rawScore === null || rawScore === undefined) return null;
-
-          const score = Number(rawScore);
-          return Number.isInteger(score) && score >= 0 && score <= 100 ? score : null;
-        } catch (error) {
-          console.error(`Could not load health score for ${deviceId}:`, error);
-          return null;
-        }
       }
 
       function renderHome() {
@@ -440,10 +482,15 @@
         fill.style.width = `${score}%`;
         track.setAttribute("aria-valuenow", String(score));
 
+        const statusNote =
+          score < 35
+            ? "Kritischer Wert."
+            : score < 80
+              ? "Einige Messwerte liegen außerhalb des Zielbereichs."
+              : "Die Messwerte liegen überwiegend im passenden Bereich.";
+
         note.textContent =
-          score === 0 ? "Kritischer Wert" :
-          score < 100 ? "Mindestens ein Messwert liegt außerhalb des Zielbereichs." :
-          "Alle berücksichtigten Messwerte liegen im Zielbereich.";
+          `${statusNote} Berechnet aus ${plant.health_readings_count ?? 0} Messwerten.`;
       }
 
       function addReading(label, rawValue, unit, rawLow, rawHigh, decimals = 0) {
@@ -626,12 +673,15 @@
 
           const rows = await response.json();
 
-          plants = await Promise.all(
-            rows.map(async (plant) => ({
+          plants = rows.map((plant) => {
+            const health = calculatePlantHealth(plant);
+
+            return {
               ...plant,
-              health_score: await fetchHealthScore(plant.device_id)
-            }))
-          );
+              health_score: health.score,
+              health_readings_count: health.count
+            };
+          });
 
           renderHome();
 
@@ -955,7 +1005,7 @@
       setInterval(loadPlants, 60000);
     </script>
 
-    <style is:global>
+    <style>
       * { box-sizing: border-box; }
 
       body {
